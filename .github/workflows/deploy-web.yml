@@ -13,7 +13,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  browser-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Prepare browser tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/language-qa"
+          "$RUNNER_TEMP/language-qa/bin/pip" install --disable-pip-version-check playwright==1.59.0
+          google-chrome --version
+      - name: Exercise language selection and account progress in Chrome
+        run: '"$RUNNER_TEMP/language-qa/bin/python" qa/language_flow.py'
+
   deploy:
+    needs: browser-check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -381,3 +398,17 @@ jobs:
             systemctl enable dunyo-tili.service
             CHANGED=0
             echo "Dunyo Tili AI is live at https://getdressai.com/"
+
+  verify-live:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Prepare browser tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/language-qa"
+          "$RUNNER_TEMP/language-qa/bin/pip" install --disable-pip-version-check playwright==1.59.0
+          google-chrome --version
+      - name: Exercise the public English-Chinese and RTL learning flows
+        run: '"$RUNNER_TEMP/language-qa/bin/python" qa/language_flow.py --url https://getdressai.com'
