@@ -23,11 +23,57 @@ jobs:
       - run: npm run build
       - run: npm test
       - name: Package application and Node runtime
+        id: package
         run: |
           mkdir release
           cp *.mjs index.html style.css package.json release/
           install -m 0755 "$(command -v node)" release/node
           tar -czf "dunyo-web-${GITHUB_RUN_ID}.tar.gz" -C release .
+          archive_kib=$(du -k "dunyo-web-${GITHUB_RUN_ID}.tar.gz" | cut -f1)
+          release_kib=$(du -sk release | cut -f1)
+          echo "required_kib=$((archive_kib + release_kib + 65536))" >> "$GITHUB_OUTPUT"
+      - name: Check storage and reuse identical Node runtimes
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
+        with:
+          host: 178.218.207.176
+          username: root
+          key: ${{ secrets.VPS_DEPLOY_KEY }}
+          script: |
+            set -eu
+            ROOT=/var/www/getdressai.com
+            mkdir -p "$ROOT/releases"
+            df -Pk "$ROOT/releases" /tmp /var/lib
+            df -Pi "$ROOT/releases" /tmp /var/lib
+            CURRENT=$(readlink -f "$ROOT/current" || true)
+            case "$CURRENT" in
+              "$ROOT"/releases/*)
+                if [ -f "$CURRENT/node" ] && [ ! -L "$CURRENT/node" ]; then
+                  for file in "$ROOT"/releases/*/node; do
+                    [ -f "$file" ] && [ ! -L "$file" ] || continue
+                    [ "$file" -ef "$CURRENT/node" ] && continue
+                    [ "$(readlink -f "$file")" = "$file" ] || continue
+                    [ "$(stat -c '%d:%u:%g:%a' "$file")" = "$(stat -c '%d:%u:%g:%a' "$CURRENT/node")" ] || continue
+                    if cmp -s "$CURRENT/node" "$file"; then
+                      ln "$CURRENT/node" "$file.link-${{ github.run_id }}-${{ github.run_attempt }}"
+                      mv -Tf "$file.link-${{ github.run_id }}-${{ github.run_attempt }}" "$file"
+                    fi
+                  done
+                fi
+                ;;
+            esac
+            df -Pk "$ROOT/releases" /tmp /var/lib
+            if [ -f /etc/systemd/system/dunyo-tili.service ] &&
+                grep -Fq '# Managed by Dunyo Tili deployment workflow' /etc/systemd/system/dunyo-tili.service &&
+                ! systemctl is-active --quiet dunyo-tili.service; then
+              systemctl reset-failed dunyo-tili.service || true
+              systemctl start dunyo-tili.service
+            fi
+            # Reserve working space for SQLite even when /tmp and releases share a volume.
+            for dir in "$ROOT/releases" /tmp; do
+              free=$(df -Pk "$dir" | awk 'END {print $4}')
+              [ "$free" -ge "${{ steps.package.outputs.required_kib }}" ] || { echo "Insufficient deployment space in $dir: $free KiB" >&2; exit 1; }
+            done
+
       - name: Upload web build to the VPS
         uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
         with:
@@ -62,6 +108,7 @@ jobs:
             test -s "$RELEASE/server.mjs"
             "$RELEASE/node" --version
             chmod -R a+rX "$RELEASE"
+            rm -f "$ARCHIVE"
 
             if [ -e "$CURRENT" ] && [ ! -L "$CURRENT" ]; then
               echo "Refusing to replace a non-symlink production path: $CURRENT" >&2
@@ -333,5 +380,4 @@ jobs:
 
             systemctl enable dunyo-tili.service
             CHANGED=0
-            rm -f "$ARCHIVE"
             echo "Dunyo Tili AI is live at https://getdressai.com/"
