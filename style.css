@@ -2,3 +2,7 @@
 .language-search{max-width:420px;margin-bottom:24px}.phrases{margin:0}.phrases>div{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.phrases dt{font-weight:700;overflow-wrap:anywhere}.phrases dd{margin:0;color:var(--sub)}
 textarea{display:block;width:100%;max-width:100%;margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--surface);font:inherit;resize:vertical}
 .locale-picker{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0}.locale-picker select{max-width:100%}[dir=rtl] .tags{text-align:start}
+.language-settings{display:flex;align-items:flex-end;gap:14px 32px;flex-wrap:wrap;padding-bottom:12px}
+.language-settings label{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin:0;min-width:0;font-size:.84rem}
+.language-settings select{display:block;margin:0;max-width:100%;min-height:36px}
+@media(max-width:740px){.language-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:8px}.language-settings label,.language-settings select{width:100%}}

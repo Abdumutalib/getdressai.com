@@ -1,4 +1,16 @@
 export const explanationLanguages={"uz":"Ўзбекча","en":"English","ru":"Русский","ar":"العربية","tr":"Türkçe","es":"Español","fr":"Français","de":"Deutsch","zh":"中文","ja":"日本語","ko":"한국어","it":"Italiano","pt":"Português","hi":"हिन्दी"};
+explanationLanguages['uz-Latn']='O‘zbekcha';
+const latinLetters='a b v g d e yo j z i y k l m n o p r s t u f x ts ch sh shch ’ i ~ e yu ya o‘ q g‘ h'.split(' ');
+const transliteration=new Map([...'абвгдеёжзийклмнопрстуфхцчшщъыьэюяўқғҳ'].map((letter,i)=>[letter,latinLetters[i]]));
+export function uzLatin(text){
+  return text.replace(/[а-яёўқғҳ]/giu,(letter,index)=>{
+    const lower=letter.toLowerCase();
+    let latin=transliteration.get(lower);
+    if(lower==='е' && (index===0 || /[^\p{L}]|[аеёиоуўэюяъь]/iu.test(text[index-1]))) latin='ye';
+    if(latin==='~') return '';
+    return lower===letter?latin:latin[0].toUpperCase()+latin.slice(1);
+  });
+}
 const rows={
   "uz": [
     "Тушунтириш тили",
@@ -325,6 +337,7 @@ const rows={
 };
 const keys='language courses choose all continue open back next phrases listening reading writing review listen check translate hear read meaning save overview'.split(' ');
 export const messages=Object.fromEntries(Object.entries(rows).map(([id,row])=>[id,Object.fromEntries(keys.map((key,index)=>[key,row[index]]))]));
+messages['uz-Latn']=Object.fromEntries(Object.entries(messages.uz).map(([key,value])=>[key,uzLatin(value)]));
 const topicNames={
   "en": "At a café|Public transit|At a hotel|Weather|At the clinic|Study and assignments|Work and meetings|Renting a home|Shopping and returns|Arranging a meeting",
   "ru": "В кафе|Общественный транспорт|В гостинице|Погода|В поликлинике|Учёба и задания|Работа и встречи|Аренда жилья|Покупки и возврат|Договорённость о встрече",
@@ -343,6 +356,7 @@ const topicNames={
 export function topicName(locale,index,fallback){return topicNames[locale]?.split('|')[index] || fallback;}
 export function selectLocale(saved, preferences=[]){
   for(const input of [saved,...preferences]){
+    if(typeof input==='string' && /^uz[-_]latn(?:[-_]|$)/i.test(input)) return 'uz-Latn';
     const language=typeof input==='string' ? input.toLowerCase().split(/[-_]/)[0] : '';
     if(Object.hasOwn(explanationLanguages,language)) return language;
   }

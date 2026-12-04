@@ -211,6 +211,86 @@ test('Browser language aliases and saved preference choose explanation language'
   assert.equal(selectLocale(null,['nl-NL','pt-BR']),'pt');
   assert.equal(selectLocale(null,['nl-NL']),'en');
   assert.equal(selectLocale(null,['uz-Cyrl-UZ']),'uz');
+  assert.equal(selectLocale(null,['uz-Latn-UZ']),'uz-Latn');
+  assert.equal(selectLocale(null,['uz_Latn']),'uz-Latn');
+});
+test('Every localized course has complete instructions and exactly the choices accepted by grading',async()=>{
+  const {explanationLanguages}=await import('./locale.mjs');
+  const {learningCopy}=await import('./learning-copy.mjs');
+  const original=new Map(lessons.map(lesson=>[lesson.id,lesson]));
+  for(const locale of Object.keys(explanationLanguages)){
+    for(const key of Object.keys(learningCopy.en)) assert.ok(learningCopy[locale][key],locale+' '+key);
+    for(const language of languages){
+      const response=await fetch(base+'/api/catalog?locale='+locale+'&language='+language.id);
+      assert.equal(response.status,200);
+      const catalog=await response.json();
+      assert.equal(catalog.locale,locale);
+      assert.ok(catalog.courses.length);
+      for(const course of catalog.courses){
+        assert.equal(course.language,language.id);
+        assert.ok(course.title && course.description);
+        for(const lesson of course.lessons){
+          const source=original.get(lesson.id);
+          assert.ok(lesson.title && lesson.intro,lesson.id);
+          assert.deepEqual(lesson.listening,source.listening);
+          assert.equal(lesson.passage,source.passage);
+          assert.deepEqual(lesson.phrases?.map(p=>p.text),source.phrases?.map(p=>p.text));
+          for(const phrase of lesson.phrases || []) assert.ok(phrase.meaning);
+          assert.equal(lesson.questions.length,source.questions.length);
+          for(const [i,q] of lesson.questions.entries()){
+            assert.ok(q.prompt && !q.prompt.includes('undefined'),lesson.id);
+            assert.equal(Object.hasOwn(q,'answer'),false);
+            assert.equal(q.options.length,source.questions[i].options.length,lesson.id);
+            assert.equal(new Set(q.options).size,q.options.length,lesson.id);
+            assert.ok(q.options.every(o=>typeof o==='string' && o.length));
+            if(!q.optionLanguage) assert.deepEqual(q.options,source.questions[i].options,lesson.id);
+          }
+        }
+      }
+    }
+  }
+});
+test('English Chinese course starts at greetings and its reading quiz accepts every displayed option',async()=>{
+  const get=async query=>(await fetch(base+'/api/catalog?locale=en-US&'+query)).json();
+  const list=await get('view=languages');
+  const auto=await fetch(base+'/api/catalog?view=languages',{headers:{'accept-language':'ja;q=0.2,en-US;q=0.9,ru;q=0'}});
+  assert.equal((await auto.json()).locale,'en');
+  const absent=await fetch(base+'/api/catalog?view=languages');
+  assert.equal((await absent.json()).locale,'uz');
+  assert.equal(list.languages.length,13);
+  assert.deepEqual(list.courses,[]);
+  const {courses}=await get('lesson=zh-greetings');
+  assert.ok(courses.every(c=>c.language==='zh'));
+  const first=courses[0].lessons[0];
+  assert.equal(first.title,'Greetings and courtesy');
+  assert.deepEqual(first.phrases[0],{text:'你好',meaning:'Hello'});
+  const reading=courses.find(c=>c.id==='zh-scenario-cafe').lessons[2];
+  assert.equal(reading.questions[0].prompt,'How does the customer want their tea?');
+  assert.equal(reading.questions[0].options[0],'Without sugar');
+  for(const [i,q] of reading.questions.entries()){
+    const source=lessons.find(l=>l.id===reading.id);
+    for(const [j] of q.options.entries()){
+      const answers=source.questions.map(q=>q.answer);
+      answers[i]=j;
+      const response=await post('grade',{lesson:reading.id,answers});
+      assert.equal(response.status,200);
+      assert.equal((await response.json()).results[i],j===source.questions[i].answer);
+    }
+  }
+  for(const query of ['language=missing','lesson=unknown'])
+    assert.equal((await fetch(base+'/api/catalog?'+query)).status,404);
+});
+test('Active language persists for its account and rejects unavailable languages',async()=>{
+  const credentials={email:'languages@example.test',password:'a-long-test-password'};
+  const cookie=session(await post('register',credentials));
+  assert.equal((await post('target',{language:'zh'})).status,401);
+  assert.equal((await post('target',{language:'zh'},cookie)).status,200);
+  assert.equal((await post('target',{language:'missing'},cookie)).status,400);
+  const second=session(await post('login',credentials));
+  const me=async cookie=>(await (await fetch(base+'/api/me',{headers:{cookie}})).json()).user;
+  assert.equal((await me(second)).target_language,'zh');
+  const other=session(await post('register',{...credentials,email:'lang2@example.test'}));
+  assert.equal((await me(other)).target_language,null);
 });
 test('All explanation languages localize scenario courses without changing target speech or quiz grading',async()=>{
   const {explanationLanguages}=await import('./locale.mjs');

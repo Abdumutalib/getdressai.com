@@ -216,7 +216,7 @@ export function structuredCourses(languages, earlierCourses){
       intro:'Матнни ўқинг ва ундаги маълумотга таяниб жавоб беринг.',
       passage,
       writingPrompt:'Ўз ҳафтангиз ҳақида шу тилда учта жумла ёзинг. Қайси куни нима қиласиз, соат нечада бошлайсиз ва қайси куни дам оласиз?',
-      questions:[makeQuestion(q1,[a1,d1,d2],2),makeQuestion(q2,[a2,d3,d4],1)]
+      questions:[makeQuestion(q1,[a1,d1,d2],2),makeQuestion(q2,[a2,d3,d4],1)].map(q=>({...q,optionLanguage:'uz-Cyrl'}))
     };
     const prior=earlierCourses.filter(course=>course.language===language).flatMap(course=>course.lessons);
     const final={
@@ -224,7 +224,10 @@ export function structuredCourses(languages, earlierCourses){
       intro:'Ибора, грамматика ва ўқиб тушуниш бўйича саволларга жавоб беринг. Аввалги дарсларни исталган пайтда такрорлаш мумкин.',
       passage,
       questions:[...prior.flatMap(lesson=>lesson.questions.slice(0,1)),...grammar.questions,...reading.questions]
-        .map(({prompt,options,answer},index)=>makeQuestion(prompt,[options[answer],...options.filter((_,i)=>i!==answer)],index%options.length))
+        .map(({prompt,options,answer,optionLanguage},index)=>({
+          ...makeQuestion(prompt,[options[answer],...options.filter((_,i)=>i!==answer)],index%options.length),
+          ...(optionLanguage?{optionLanguage}:{})
+        }))
     };
     return {id:language+'-foundation',language,icon:'✓',title:'Грамматика ва ўқиб тушуниш',
       description:'Кун тартиби ҳақида гап тузинг, матнни тушунинг ва бошланғич босқични тест билан якунланг.',

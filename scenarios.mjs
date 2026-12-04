@@ -1,4 +1,5 @@
-import {messages,topicName} from './locale.mjs';
+import {messages,topicName,uzLatin} from './locale.mjs';
+import {scenarioReading} from './scenario-reading.mjs';
 const topics=[
   [
     "cafe",
@@ -304,7 +305,19 @@ export function scenarioCourses(languages) {
 }
 
 
+const uzReadingOptions=new Set(['Кутубхонада','Мактабда','Уйда','Тўққизда','Саккизда','Ўнда']);
+export function latinCourse(course){
+  return {...course,title:uzLatin(course.title),description:uzLatin(course.description),lessons:course.lessons.map(l=>({
+    ...l,title:uzLatin(l.title),intro:uzLatin(l.intro),
+    ...(l.writingPrompt?{writingPrompt:uzLatin(l.writingPrompt)}:{}),
+    ...(l.phrases?{phrases:l.phrases.map(p=>({...p,meaning:uzLatin(p.meaning)}))}:{}),
+    questions:l.questions.map(q=>({...q,prompt:uzLatin(q.prompt),
+      ...(q.optionLanguage==='uz-Cyrl' || q.options.every(o=>uzReadingOptions.has(o))?
+        {optionLanguage:'uz-Latn',options:q.options.map(uzLatin)}:{})}))
+  }))};
+}
 export function localizeScenario(course,locale){
+  if(locale==='uz-Latn') return latinCourse(course);
   const topicIndex=topics.findIndex(([id])=>course.id===course.language+'-scenario-'+id);
   if(topicIndex<0 || locale==='uz') return course;
   const translated=catalogs[locale][topicIndex].split('|');
@@ -322,9 +335,8 @@ export function localizeScenario(course,locale){
           return {...q,optionLanguage:locale,prompt:type==='listening'?copy.hear:copy.meaning,
             cue:type==='reading'?source[index].text:q.cue,options:mapped};
         }
-        const anchor=type==='reading'?3:1;
-        return question(copy.meaning,[translated[anchor],...translated.filter((_,i)=>i!==anchor)],q.answer,
-          {optionLanguage:locale,cue:source[anchor].text});
+        const [prompt,...choices]=scenarioReading(locale,topicIndex);
+        return question(prompt,choices,q.answer,{optionLanguage:locale,...(q.cue?{cue:q.cue}:{})});
       }
       const original=source.findIndex(item=>item.text===q.options[q.answer]);
       return {...q,prompt:copy.translate+' '+translated[original]};

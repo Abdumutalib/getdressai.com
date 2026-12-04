@@ -1,4 +1,4 @@
-import {localizeScenario} from './scenarios.mjs';
+import {localizeCourse} from './localized-curriculum.mjs';
 import {selectLocale} from './locale.mjs';
 import {createPronunciation} from './pronunciation.mjs';
 import {createServer} from 'node:http';
@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT 
 CREATE TABLE IF NOT EXISTS progress(user_id INTEGER NOT NULL REFERENCES users(id), lesson TEXT NOT NULL, score INTEGER NOT NULL, total INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(user_id,lesson));
 CREATE TABLE IF NOT EXISTS reviews(user_id INTEGER NOT NULL REFERENCES users(id),lesson TEXT NOT NULL, due INTEGER NOT NULL, streak INTEGER NOT NULL, PRIMARY KEY(user_id,lesson));
 CREATE TABLE IF NOT EXISTS drafts(user_id INTEGER NOT NULL REFERENCES users(id),lesson TEXT NOT NULL, draft TEXT NOT NULL, PRIMARY KEY(user_id,lesson));
+CREATE TABLE IF NOT EXISTS learning_preferences(user_id INTEGER PRIMARY KEY REFERENCES users(id),target_language TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents BETWEEN 0 AND 100000)); 
 INSERT OR IGNORE INTO plans VALUES('FREE',0),('PREMIUM',999),('PRO',1999);
 CREATE TABLE IF NOT EXISTS limits(id TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);`);
@@ -41,7 +42,7 @@ if (invoked && process.argv[2] === '--promote') {
   const change = db.prepare("UPDATE users SET role='admin' WHERE email=?").run(process.argv[3]?.toLowerCase() || '');
   if (!change.changes) process.exitCode = 1;
 }
-const files = {'/app.mjs':['app.mjs','text/javascript'], '/locale.mjs':['locale.mjs','text/javascript'], '/style.css':['style.css','text/css']};
+const files = {'/app.mjs':['app.mjs','text/javascript'], '/locale.mjs':['locale.mjs','text/javascript'], '/learning-copy.mjs':['learning-copy.mjs','text/javascript'], '/style.css':['style.css','text/css']};
 export async function handler(req,res) {
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
@@ -67,12 +68,23 @@ export async function handler(req,res) {
       if (method !== 'GET' && method !== 'POST') return json(405,{error:'method'});
       if (method === 'POST' && req.headers.origin !== (process.env.APP_ORIGIN || 'http://' + req.headers.host)) return json(403,{error:'origin'});
       const token = req.headers.cookie?.match(/(?:^|; )quran_session=([a-f0-9]{64})(?:;|$)/)?.[1];
-      const user = token && db.prepare('SELECT users.id,email,role,goal FROM users JOIN sessions ON users.id=sessions.user_id WHERE token=? AND expires>?').get(hash(token),Date.now());
+      const user = token && db.prepare('SELECT users.id,email,role,goal,target_language FROM users JOIN sessions ON users.id=sessions.user_id LEFT JOIN learning_preferences ON learning_preferences.user_id=users.id WHERE token=? AND expires>?').get(hash(token),Date.now());
       const cookie = (value,age) => res.setHeader('Set-Cookie',`quran_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${production ? '; Secure' : ''}`);
       if (method === 'GET' && path === '/api/catalog') {
-        const locale=selectLocale(url.searchParams.get('locale'),['uz']);
-        const displayCourses=courses.map(course=>localizeScenario(course,locale));
-        return json(200,{alphabet,languages,locale,courses:displayCourses.map(course=>({
+        const preferences=(req.headers['accept-language'] || '').split(',').map(entry=>{
+          const [tag,weight]=entry.trim().split(/\s*;\s*q=/i);
+          return {tag,q:weight===undefined?1:Number(weight)};
+        }).filter(entry=>entry.tag && entry.q>0 && entry.q<=1).sort((a,b)=>b.q-a.q).map(entry=>entry.tag);
+        const locale=selectLocale(url.searchParams.get('locale'),preferences.length?preferences:['uz']);
+        const target=url.searchParams.get('language');
+        const lessonId=url.searchParams.get('lesson');
+        const selected=lessonId?courses.find(c=>c.lessons.some(l=>l.id===lessonId))?.language:target;
+        if((target && !languages.some(l=>l.id===target)) || (lessonId && !selected)) return json(404,{error:'not_found'});
+        const displayCourses=url.searchParams.get('view')==='languages'?[]:
+          courses.filter(c=>!selected || c.language===selected).map(course=>localizeCourse(course,locale));
+        const letterNames='ألف باء تاء ثاء جيم حاء خاء دال ذال راء زاي سين شين صاد ضاد طاء ظاء عين غين فاء قاف كاف لام ميم نون هاء واو ياء'.split(' ');
+        const displayAlphabet=locale==='uz'?alphabet:alphabet.map((a,i)=>({...a,name:letterNames[i]}));
+        return json(200,{alphabet:displayAlphabet,languages,locale,courses:displayCourses.map(course=>({
           ...course,lessons:course.lessons.map(lesson=>({
             ...lesson,questions:lesson.questions.map(({answer,...question})=>question)
           }))
@@ -156,9 +168,14 @@ export async function handler(req,res) {
             throw error;
           }
         }
-        return json(200,result);
+        return json(200,{...result,savedToAccount:Boolean(user)});
       }
       if(!user) return json(401,{error:'login'});
+      if(path==='/api/target'){
+        if(!languages.some(language=>language.id===body.language)) return json(400,{error:'language'});
+        db.prepare('INSERT INTO learning_preferences VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET target_language=excluded.target_language').run(user.id,body.language);
+        return json(200,{ok:true});
+      }
       if(path==='/api/draft') {
         if(typeof body.draft!=='string' || body.draft.length>1400 || !lessons.some(item=>item.id===body.lesson && item.writingPrompt)) return json(400,{error:'draft'});
         db.prepare('INSERT INTO drafts VALUES(?,?,?) ON CONFLICT(user_id,lesson) DO UPDATE SET draft=excluded.draft').run(user.id,body.lesson,body.draft);

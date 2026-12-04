@@ -1,0 +1,167 @@
+"""Browser regression test. Run with python and Playwright's Chrome channel installed."""
+import argparse
+import os
+import socket
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@contextmanager
+def local_site():
+    with tempfile.TemporaryDirectory() as tmp:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        env = {**os.environ, "DB_PATH": str(Path(tmp) / "qa.sqlite"), "PORT": str(port),
+               "BIND_HOST": "127.0.0.1", "NODE_ENV": "test", "APP_ORIGIN": f"http://127.0.0.1:{port}"}
+        process = subprocess.Popen(["node", "server.mjs"], cwd=ROOT, env=env, stdout=subprocess.PIPE)
+        try:
+            assert b"listening" in process.stdout.readline()
+            yield env["APP_ORIGIN"]
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
+
+
+def run(browser, base, local):
+    errors = []
+    def new_page(locale, width):
+        context = browser.new_context(locale=locale, viewport={"width": width, "height": 800})
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        return page
+
+    page = new_page("en-US", 1280)
+    page.goto(base + "/courses?all=1")
+    expect(page.locator("#language-list a")).to_have_count(13)
+    page.locator("#language-search").fill("Chinese")
+    expect(page.locator("#language-list a")).to_have_count(1)
+    page.locator("#language-list a").click()
+    expect(page.locator("h1")).to_have_text("Chinese")
+    page.get_by_role("link", name="Continue learning", exact=True).click()
+    expect(page.locator("h1")).to_have_text("Greetings and courtesy")
+    expect(page.locator("dt").first).to_have_text("你好")
+    expect(page.locator("dd").first).to_have_text("Hello")
+    for index, choice in enumerate([1, 0, 2, 1]):
+        page.locator(f'#quiz input[name="q{index}"][value="{choice}"]').check()
+    page.locator("#quiz button[type=submit]").click()
+    expect(page.locator("#quiz [role=status]")).to_contain_text("4 / 4")
+    page.locator(".locale-picker select").select_option("ru")
+    expect(page.locator("html")).to_have_attribute("lang", "ru")
+    expect(page.locator("dd").first).to_have_text("Здравствуйте")
+    expect(page.locator("dt").first).to_have_text("你好")
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("lang", "ru")
+    page.locator(".locale-picker select").select_option("")
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    page.goto(base + "/courses")
+    expect(page.locator("h1")).to_have_text("Chinese")
+    expect(page.locator("progress")).to_have_attribute("value", "1")
+    expect(page.get_by_role("link", name="Continue learning", exact=True)).to_have_attribute("href", "/courses?language=zh&lesson=zh-introductions")
+    page.get_by_role("link", name="All languages", exact=True).click()
+    page.locator('.target-picker select').select_option("ja")
+    expect(page.locator("h1")).to_have_text("Japanese")
+    expect(page.locator(".target-picker select")).to_have_value("ja")
+    expect(page.locator("progress")).to_have_attribute("value", "0")
+    page.goto(base + "/courses?lesson=zh-scenario-cafe-reading&language=ja")
+    expect(page.locator("#quiz fieldset").first.locator("legend")).to_have_text("How does the customer want their tea?")
+    assert "language=zh" in page.url
+    expect(page.locator("#quiz fieldset").first.locator("input")).to_have_count(3)
+    page.goto(base + "/courses?lesson=missing")
+    expect(page.locator("h1")).to_have_text("Lesson not found.")
+    page.goto(base + "/courses?language=unknown")
+    expect(page.locator("#language-list a")).to_have_count(13)
+    print("PASS desktop: search, selection, quiz, progress, switch, auto locale, deep links", flush=True)
+
+    mobile = new_page("ar-EG", 360)
+    mobile.goto(base + "/courses?language=en")
+    expect(mobile.locator("html")).to_have_attribute("dir", "rtl")
+    mobile.locator("main .panel a").first.click()
+    expect(mobile.locator("dt").first).to_have_attribute("lang", "en")
+    expect(mobile.locator("dd").first).to_have_attribute("lang", "ar")
+    assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    mobile.goto(base + "/courses?lesson=en-scenario-cafe-writing")
+    draft = mobile.locator('textarea[name="draft"]')
+    expect(draft).to_be_enabled()
+    draft.fill("Tea without sugar, please.")
+    draft.locator("xpath=ancestor::form").locator('button[type="submit"]').click()
+    mobile.reload()
+    expect(draft).to_have_value("Tea without sugar, please.")
+    print("PASS mobile: RTL interface, LTR target, layout, writing and saved draft", flush=True)
+    mobile.goto(base + "/courses?ui=en&language=zh")
+    mobile.get_by_role("link", name="Continue learning", exact=True).click()
+    expect(mobile.locator("html")).to_have_attribute("lang","en")
+    expect(mobile.locator("dd").first).to_have_text("Hello")
+    expect(mobile.locator("dt").first).to_have_text("你好")
+    print("PASS shared English–Chinese course link in an Arabic-language browser", flush=True)
+
+    if local:
+        # Account credentials are only created in the temporary local database.
+        account = new_page("en-US", 1024)
+        def authenticate(tab, signup=False):
+            tab.goto(base + "/dashboard")
+            form = tab.locator("main form")
+            form.locator("[name=email]").fill("browser-qa@example.test")
+            form.locator("[name=password]").fill("local-browser-test-pass")
+            if signup:
+                form.locator("[name=mode]").select_option("register")
+            form.locator("button[type=submit]").click()
+            expect(tab.locator("#logout")).to_be_visible()
+        authenticate(account, signup=True)
+        account.locator(".target-picker select").select_option("zh")
+        expect(account.locator("h1")).to_have_text("Chinese")
+        account.get_by_role("link", name="Continue learning", exact=True).click()
+        for index, choice in enumerate([1, 0, 2, 1]):
+            account.locator(f'#quiz input[name="q{index}"][value="{choice}"]').check()
+        account.locator("#quiz button[type=submit]").click()
+        expect(account.locator("#quiz [role=status]")).to_contain_text("4 / 4")
+        other = new_page("en-US", 390)
+        authenticate(other)
+        expect(other.locator(".target-picker select")).to_have_value("zh")
+        expect(other.locator("main li").first).to_contain_text("Greetings and courtesy")
+        other.goto(base + "/courses")
+        expect(other.locator("progress")).to_have_attribute("value","1")
+        other.locator(".target-picker select").select_option("ja")
+        expect(other.locator("h1")).to_have_text("Japanese")
+        account.goto(base + "/dashboard")
+        expect(account.locator(".target-picker select")).to_have_value("ja")
+        expect(account.locator("main")).to_contain_text("No results yet.")
+        account.context.close()
+        other.context.close()
+        print("PASS account: registration, quiz, login in fresh browser, synced language and isolated progress", flush=True)
+        targets = ["en","ar","ru","tr","es","fr","de","zh","ja","ko","it","pt","hi"]
+        for locale in ["en","ar","ru","tr","es","fr","de","zh","ja","ko","it","pt","hi","uz-Cyrl","uz-Latn"]:
+            matrix = new_page(locale, 390)
+            for target in targets:
+                matrix.goto(base + "/courses?language=" + target)
+                expect(matrix.locator("html")).to_have_attribute("lang", locale)
+                link = matrix.locator("main .panel a").first
+                expect(link).to_have_attribute("href", "/courses?language="+target+"&lesson="+("letters" if target=="ar" else target+"-greetings"))
+                link.click()
+                expect(matrix.locator("#quiz fieldset").first).to_be_visible()
+            matrix.context.close()
+        print("PASS browser matrix: 15 interface locales x 13 target courses, including the first lesson", flush=True)
+    assert not errors, errors
+    page.context.close()
+    mobile.context.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", help="Existing site for the guest-only smoke test")
+    args = parser.parse_args()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome")
+        try:
+            if args.url:
+                run(browser, args.url.rstrip("/"), False)
+            else:
+                with local_site() as base:
+                    run(browser, base, True)
+        finally:
+            browser.close()
