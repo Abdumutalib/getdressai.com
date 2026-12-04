@@ -318,6 +318,15 @@ jobs:
               https://getdressai.com/ |
               grep -Fq '<title>Дунё тили AI</title>'
 
+            curl --fail --silent --show-error --max-time 15 \
+              --resolve getdressai.com:443:127.0.0.1 \
+              https://getdressai.com/api/catalog |
+              "$RELEASE/node" -e '
+                const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+                if (!Array.isArray(data.languages) || !data.languages.length ||
+                    !Array.isArray(data.courses) || !data.courses.length) process.exit(1)
+              '
+
             systemctl enable dunyo-tili.service
             CHANGED=0
             rm -f "$ARCHIVE"
