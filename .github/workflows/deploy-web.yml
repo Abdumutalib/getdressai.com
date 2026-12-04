@@ -1,4 +1,4 @@
-name: Deploy Zenith Web
+name: Deploy Dunyo Tili AI
 
 on:
   push:
@@ -16,71 +16,25 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify the apex domain resolves before deployment
-        run: |
-          addresses="$(getent ahostsv4 getdressai.com | awk '{ print $1 }' | sort -u || true)"
-          printf 'Domain addresses visible to the runner: %s\n' "${addresses:-none}"
-          if [ -z "$addresses" ]; then
-            echo "Public DNS does not resolve getdressai.com from GitHub Actions" >&2
-            exit 1
-          fi
-          curl --fail --silent --show-error --max-time 15 \
-            http://getdressai.com/ --output /dev/null
-
       - uses: actions/checkout@v4
-
-      - uses: subosito/flutter-action@v2
+      - uses: actions/setup-node@v4
         with:
-          channel: stable
-          cache: true
-
-      - run: flutter pub get
-      - run: dart format --output=none --set-exit-if-changed lib test
-      - run: flutter analyze
-      - run: flutter test
-      - run: flutter build web --release --base-href /
-
-      - name: Ensure the VPS has deployment prerequisites
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: 178.218.207.176
-          username: root
-          key: ${{ secrets.VPS_DEPLOY_KEY }}
-          script: |
-            if ! command -v tar >/dev/null 2>&1 ||
-                ! command -v certbot >/dev/null 2>&1; then
-              if command -v apt-get >/dev/null 2>&1; then
-                apt-get update
-                DEBIAN_FRONTEND=noninteractive apt-get install -y tar certbot
-              elif command -v dnf >/dev/null 2>&1; then
-                dnf install -y tar certbot
-              elif command -v yum >/dev/null 2>&1; then
-                yum install -y tar
-                if ! command -v certbot >/dev/null 2>&1; then
-                  yum install -y epel-release
-                  yum install -y certbot
-                fi
-              elif command -v zypper >/dev/null 2>&1; then
-                zypper --non-interactive install tar certbot
-              else
-                echo "Cannot install tar and Certbot: no supported package manager is available" >&2
-                cat /etc/os-release >&2
-                exit 1
-              fi
-            fi
-            command -v tar
-            command -v certbot
-
-      - name: Package web build
-        run: tar -czf "zenith-web-${GITHUB_RUN_ID}.tar.gz" -C build/web .
-
+          node-version: '24'
+      - run: npm run build
+      - run: npm test
+      - name: Package application and Node runtime
+        run: |
+          mkdir release
+          cp *.mjs index.html style.css package.json release/
+          install -m 0755 "$(command -v node)" release/node
+          tar -czf "dunyo-web-${GITHUB_RUN_ID}.tar.gz" -C release .
       - name: Upload web build to the VPS
         uses: appleboy/scp-action@v0.1.7
         with:
           host: 178.218.207.176
           username: root
           key: ${{ secrets.VPS_DEPLOY_KEY }}
-          source: zenith-web-${{ github.run_id }}.tar.gz
+          source: dunyo-web-${{ github.run_id }}.tar.gz
           target: /tmp
           overwrite: true
 
@@ -97,7 +51,7 @@ jobs:
             APP_ROOT=/var/www/getdressai.com
             RELEASE="$APP_ROOT/releases/${{ github.sha }}-${{ github.run_id }}"
             CURRENT="$APP_ROOT/current"
-            ARCHIVE="/tmp/zenith-web-${{ github.run_id }}.tar.gz"
+            ARCHIVE="/tmp/dunyo-web-${{ github.run_id }}.tar.gz"
             MARKER="# Managed by Zenith deployment workflow"
             RUN_ID="${{ github.run_id }}"
 
@@ -105,7 +59,8 @@ jobs:
             mkdir -p "$APP_ROOT/releases" "$RELEASE"
             tar -xzf "$ARCHIVE" -C "$RELEASE"
             test -s "$RELEASE/index.html"
-            test -s "$RELEASE/main.dart.js"
+            test -s "$RELEASE/server.mjs"
+            "$RELEASE/node" --version
             chmod -R a+rX "$RELEASE"
 
             if [ -e "$CURRENT" ] && [ ! -L "$CURRENT" ]; then
@@ -188,6 +143,13 @@ jobs:
               NEED_CERT=0
             fi
 
+            UNIT=/etc/systemd/system/dunyo-tili.service
+            if [ -e "$UNIT" ]; then
+              grep -Fq '# Managed by Dunyo Tili deployment workflow' "$UNIT"
+              HAD_UNIT=1
+            else
+              HAD_UNIT=0
+            fi
             CHANGED=0
             restore_previous_site() {
               STATUS=$?
@@ -206,6 +168,11 @@ jobs:
                 else
                   rm -f "$CURRENT"
                 fi
+                if [ "$HAD_UNIT" -eq 1 ]; then
+                  systemctl restart dunyo-tili.service || true
+                else
+                  systemctl stop dunyo-tili.service || true
+                fi
                 nginx -t && systemctl reload nginx || true
               fi
               exit "$STATUS"
@@ -217,7 +184,30 @@ jobs:
             mv -Tf "$CURRENT.next-${RUN_ID}" "$CURRENT"
 
             if [ "$NEED_CERT" -eq 1 ]; then
-              cat > "$SITE_CONFIG.tmp-${RUN_ID}" <<'NGINX'
+              if [ "$HAD_UNIT" -eq 0 ]; then
+              cat > "$UNIT" <<'SERVICE'
+            # Managed by Dunyo Tili deployment workflow
+            [Unit]
+            Description=Dunyo Tili AI
+            After=network.target
+            [Service]
+            DynamicUser=yes
+            StateDirectory=dunyo-tili
+            WorkingDirectory=/var/www/getdressai.com/current
+            EnvironmentFile=-/etc/dunyo-tili.env
+            Environment=NODE_ENV=production APP_ORIGIN=https://getdressai.com PORT=4188 DB_PATH=/var/lib/dunyo-tili/app.sqlite
+            ExecStart=/var/www/getdressai.com/current/node /var/www/getdressai.com/current/server.mjs
+            Restart=on-failure
+            NoNewPrivileges=yes
+            [Install]
+            WantedBy=multi-user.target
+            SERVICE
+            fi
+            systemctl daemon-reload
+            systemctl restart dunyo-tili.service
+            curl --fail --silent --show-error --retry 10 --retry-connrefused --max-time 5 http://127.0.0.1:4188/api/catalog --output /dev/null
+
+            cat > "$SITE_CONFIG.tmp-${RUN_ID}" <<'NGINX'
             # Managed by Zenith deployment workflow
             server {
                 listen 80;
@@ -282,12 +272,10 @@ jobs:
                 ssl_certificate /etc/letsencrypt/live/getdressai.com/fullchain.pem;
                 ssl_certificate_key /etc/letsencrypt/live/getdressai.com/privkey.pem;
 
-                location = /index.html {
-                    add_header Cache-Control "no-cache, no-store, must-revalidate";
-                }
-
                 location / {
-                    try_files $uri $uri/ /index.html;
+                    proxy_pass http://127.0.0.1:4188;
+                    proxy_set_header Host $host;
+                    proxy_set_header X-Forwarded-Proto $scheme;
                 }
             }
             NGINX
@@ -328,8 +316,9 @@ jobs:
             curl --fail --silent --show-error \
               --resolve getdressai.com:443:127.0.0.1 \
               https://getdressai.com/ |
-              grep -Fq '<title>Zenith: Focus &amp; Build</title>'
+              grep -Fq '<title>Дунё тили AI</title>'
 
+            systemctl enable dunyo-tili.service
             CHANGED=0
             rm -f "$ARCHIVE"
-            echo "Zenith is live at https://getdressai.com/"
+            echo "Dunyo Tili AI is live at https://getdressai.com/"

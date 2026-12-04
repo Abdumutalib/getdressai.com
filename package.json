@@ -1,0 +1,8 @@
+{"name":"dunyo-tili-ai","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node --env-file-if-exists=.env server.mjs","test":"node --test","build":"node --check server.mjs && node --check app.mjs && node --check curriculum.mjs && node --check conversation.mjs && node --check structured.mjs && node --check pronunciation.mjs && node --check time-practice.mjs && node --check scenarios.mjs && node --check locale.mjs"}}
+
+
+
+
+
+
+
