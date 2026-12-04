@@ -183,8 +183,7 @@ jobs:
             ln -sfn "$RELEASE" "$CURRENT.next-${RUN_ID}"
             mv -Tf "$CURRENT.next-${RUN_ID}" "$CURRENT"
 
-            if [ "$NEED_CERT" -eq 1 ]; then
-              if [ "$HAD_UNIT" -eq 0 ]; then
+            if [ "$HAD_UNIT" -eq 0 ]; then
               cat > "$UNIT" <<'SERVICE'
             # Managed by Dunyo Tili deployment workflow
             [Unit]
@@ -205,9 +204,14 @@ jobs:
             fi
             systemctl daemon-reload
             systemctl restart dunyo-tili.service
-            curl --fail --silent --show-error --retry 10 --retry-connrefused --max-time 5 http://127.0.0.1:4188/api/catalog --output /dev/null
+            if ! curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-max-time 45 --max-time 5 http://127.0.0.1:4188/api/catalog --output /dev/null; then
+              systemctl status dunyo-tili.service --no-pager || true
+              journalctl -u dunyo-tili.service -n 25 --no-pager || true
+              exit 1
+            fi
 
-            cat > "$SITE_CONFIG.tmp-${RUN_ID}" <<'NGINX'
+            if [ "$NEED_CERT" -eq 1 ]; then
+              cat > "$SITE_CONFIG.tmp-${RUN_ID}" <<'NGINX'
             # Managed by Zenith deployment workflow
             server {
                 listen 80;
