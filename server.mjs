@@ -2,6 +2,7 @@ import {localizeScenario} from './scenarios.mjs';
 import {selectLocale} from './locale.mjs';
 import {createPronunciation} from './pronunciation.mjs';
 import {createServer} from 'node:http';
+import {realpathSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {randomBytes, scryptSync, timingSafeEqual, createHash} from 'node:crypto';
@@ -34,7 +35,8 @@ const verify = (password, encoded) => {
   const [salt,value] = encoded.split(':');
   return timingSafeEqual(scryptSync(password,salt,64),Buffer.from(value,'hex'));
 };
-const invoked = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+// systemd launches through the current release symlink. Node resolves the module URL.
+const invoked = import.meta.main ?? (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url);
 if (invoked && process.argv[2] === '--promote') {
   const change = db.prepare("UPDATE users SET role='admin' WHERE email=?").run(process.argv[3]?.toLowerCase() || '');
   if (!change.changes) process.exitCode = 1;
