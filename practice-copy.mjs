@@ -42,3 +42,8 @@ for(const [locale,row] of Object.entries(prompts)){
   const values=row.split('|');
   Object.assign(practiceCopy[locale],Object.fromEntries('scripted opinion support oppose introduce ask suggest object scene detail responses subscribe manage'.split(' ').map((key,i)=>[key,values[i]])));
 }
+const extras={uz:'Сўз машқи|Тинглаш ва матн|Ютуқлар',en:'Word practice|Listen and read|Achievements',ru:'Тренировка слов|Слушать и читать|Достижения',ar:'تدريب الكلمات|استمع واقرأ|الإنجازات',tr:'Kelime çalışması|Dinle ve oku|Başarılar',es:'Práctica de palabras|Escuchar y leer|Logros',fr:'Entraînement lexical|Écouter et lire|Réussites',de:'Worttraining|Hören und lesen|Erfolge',zh:'词汇练习|听读|学习成就',ja:'単語練習|聞きながら読む|達成記録',ko:'단어 연습|듣고 읽기|성취',it:'Pratica delle parole|Ascolta e leggi|Traguardi',pt:'Prática de palavras|Ouvir e ler|Conquistas',hi:'शब्द अभ्यास|सुनें और पढ़ें|उपलब्धियाँ'};
+extras['uz-Latn']=uzLatin(extras.uz);
+for(const [locale,row] of Object.entries(extras)){
+  const [words,podcast,achievements]=row.split('|');Object.assign(practiceCopy[locale],{words,podcast,achievements});
+}

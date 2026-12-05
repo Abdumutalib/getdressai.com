@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
-import {courses} from './curriculum.mjs';
+import {courses,languages} from './curriculum.mjs';
+import {wordCards} from './words.mjs';
 
 const model = 'eleven_multilingual_v2';
 const supported = new Set('ar en ru tr es fr de zh ja ko it pt hi'.split(' '));
@@ -7,6 +8,12 @@ const maxAudioBytes = 2_000_000;
 const examples = new Map(courses.flatMap(course => course.lessons.map(lesson => [
   lesson.id, {language:course.language, texts:lesson.listening || lesson.phrases?.map(phrase=>phrase.text) || (lesson.passage ? [lesson.passage] : lesson.examples || [])}
 ])));
+for(const {id} of languages){
+  for(const card of wordCards(id,'en')){
+    if(!examples.has(card.lesson))examples.set(card.lesson,{language:id,texts:[]});
+    examples.get(card.lesson).texts[card.index]=card.text;
+  }
+}
 
 export function createPronunciation(db, env = process.env, request = globalThis.fetch) {
   const apiKey = env.ELEVENLABS_API_KEY?.trim();

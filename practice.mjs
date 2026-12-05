@@ -1,5 +1,6 @@
 import {dialogueLines} from './dialogues.mjs';
 import {practiceCopy} from './practice-copy.mjs';
+import {wordCards} from './words.mjs';
 import {attachAssessment} from './speech-recorder.mjs';
 import {freshState,goals,levels,modes,practiceCards,streak,suggestedTopic,topics,updatePractice} from './practice-state.mjs';
 
@@ -37,7 +38,8 @@ async function photoData(file){
 }
 
 export async function practicePage({main,t,locale,explanation,courses,language,user,api,esc,storage,withLocale,languageLabel,pronunciationPlayer}){
-  const catalog=practiceCards(courses),allowed=new Set(catalog.map(c=>c.id));
+  const phrases=practiceCards(courses),words=wordCards(language.id,explanation);
+  const catalog=[...phrases,...words],allowed=new Set(catalog.map(c=>c.id));
   const key='training-v1:'+language.id;
   const initial=await api('practice?language='+language.id);
   let state=initial.state;
@@ -65,7 +67,8 @@ export async function practicePage({main,t,locale,explanation,courses,language,u
   const topic=topics.includes(query.get('topic'))?query.get('topic'):suggestedTopic(state);
   const topicCourse=id=>courses.find(c=>c.id===language.id+'-scenario-'+id);
   const topicTitle=id=>esc(topicCourse(id).title);
-  const scoped=catalog.filter(c=>c.topic===topic);
+  const scoped=phrases.filter(c=>c.topic===topic);
+  const topicWords=words.filter(c=>c.topic===topic);
   const timeFormatter=new Intl.DateTimeFormat(locale,{month:'short',day:'numeric'});
   function url(nextMode,nextTopic,deck=''){
     const params=new URLSearchParams({language:language.id,mode:nextMode,topic:nextTopic});
@@ -77,7 +80,7 @@ export async function practicePage({main,t,locale,explanation,courses,language,u
   const review=catalog.filter(c=>state.cards[c.id]?.due>0 && state.cards[c.id].due<=Date.now());
   const saved=catalog.filter(c=>state.cards[c.id]?.saved);
   const deck=query.get('deck');
-  const chosen=deck==='notebook'?saved:deck==='due'?review:scoped;
+  const chosen=mode==='words'?topicWords:deck==='notebook'?saved:deck==='due'?review:scoped;
   const contentLang=language.id,dir=language.dir;
   const target=text=>'<span lang="'+contentLang+'" dir="'+dir+'">'+esc(text)+'</span>';
   const meaning=text=>'<span lang="'+explanation+'" dir="auto">'+esc(text)+'</span>';
@@ -87,7 +90,7 @@ export async function practicePage({main,t,locale,explanation,courses,language,u
     '<section class="practice-controls"><label>'+t.mode+'<select id="activity-mode">'+options(modes,mode,id=>t[id])+'</select></label>'+
     '<label>'+t.topic+'<select id="activity-topic">'+options(topics,topic,topicTitle)+'</select></label></section>'+
     '<section class="panel trainer"><h2>'+t[mode]+'</h2><div id="exercise"></div><p id="exercise-status" role="status"></p></section>'+
-    '<details class="panel"><summary>'+t.guide+' · '+topicTitle(topic)+'</summary><dl class="phrases">'+scoped.map(c=>'<div><dt>'+target(c.text)+'</dt><dd>'+meaning(c.meaning)+'</dd></div>').join('')+'</dl></details>'+
+    '<details class="panel"><summary>'+t.guide+' · '+topicTitle(topic)+'</summary><dl class="phrases">'+[...topicWords,...scoped].map(c=>'<div><dt>'+target(c.text)+'</dt><dd>'+meaning(c.meaning)+'</dd></div>').join('')+'</dl></details>'+
     '<section class="panel"><h2>'+t.notebook+'</h2><div id="deck-links" class="row"></div></section>'+
     '<section class="panel"><h2>'+t.account+'</h2><div id="training-stats"></div>'+
     '<button type="button" id="placement">'+t.level+' · '+t.review+'</button><div id="placement-view"></div>'+
@@ -95,6 +98,10 @@ export async function practicePage({main,t,locale,explanation,courses,language,u
     '<label>'+t.goal+'<select name="goal">'+options(goals,state.goal,id=>t[id])+'</select></label><button>'+t.save+'</button><span role="status"></span></form>'+
     '<p>'+link(state.level==='beginner'?'cards':state.level==='intermediate'?'sentence':'dialogue',suggestedTopic(state),t.continue+' · '+topicTitle(suggestedTopic(state)))+'</p>'+
     '<div id="activity-history"></div></section>';
+  function sessionResult(mode,score,items){
+    if(mode==='podcast')return t.listen+' · '+items;
+    return ['cards','words','sentence','dialogue'].includes(mode)?score+' / '+items:t.responses+' · '+items;
+  }
   function refreshStats(){
     const n=Object.values(state.cards);
     main.querySelector('#deck-links').innerHTML=link('cards',topic,t.notebook+' ('+n.filter(c=>c.saved).length+')','notebook')+
@@ -105,9 +112,10 @@ export async function practicePage({main,t,locale,explanation,courses,language,u
     const secs=state.sessions.reduce((sum,s)=>sum+s.seconds,0);
     main.querySelector('#training-stats').innerHTML='<p>'+t.sessions+' · <b>'+state.sessions.length+'</b>　'+t.streak+' · <b>'+streak(state.sessions)+'</b>　'+t.minutes+' · <b>'+Math.floor(secs/60)+'</b></p>'+
       '<div class="activity-week">'+days.map((d,i)=>'<div><span>'+esc(dayLabel.format(d))+'</span><b>'+counts[i].length+'</b></div>').join('')+'</div>'+
-      (user?'<p>'+t.dailyGoal+' · '+Math.floor(counts[6].reduce((sum,s)=>sum+s.seconds,0)/60)+' / '+user.goal+' '+t.minutes+'</p>':'');
+      (user?'<p>'+t.dailyGoal+' · '+Math.floor(counts[6].reduce((sum,s)=>sum+s.seconds,0)/60)+' / '+user.goal+' '+t.minutes+'</p>':'')+
+      '<details><summary>'+t.achievements+'</summary><ul><li>'+t.sessions+' · '+Math.min(state.sessions.length,10)+' / 10</li><li>'+t.streak+' · '+Math.min(streak(state.sessions),7)+' / 7 '+t.days+'</li></ul></details>';
     main.querySelector('#activity-history').innerHTML=state.sessions.length?'<ul>'+state.sessions.slice(-5).reverse().map(s=>'<li>'+esc(timeFormatter.format(s.time))+' · '+t[s.mode]+' · '+topicTitle(s.topic)+' · '+
-      (['cards','sentence','dialogue'].includes(s.mode)?s.score+'/'+s.items:t.responses+' '+s.items)+
+      sessionResult(s.mode,s.score,s.items)+
       (s.notes?.length?'<details><summary>'+t.responses+'</summary>'+s.notes.map(pair=>'<p>'+pair.map(target).join('<br>')+'</p>').join('')+'</details>':'')+'</li>').join('')+'</ul>':'';
   }
   refreshStats();
@@ -162,18 +170,18 @@ export async function practicePage({main,t,locale,explanation,courses,language,u
     try{await record({id:sessionId,type:'session',mode,topic,seconds,items:attempts,score,notes:view.querySelector('[data-save-thread]')?.checked?notes.slice(-4).map(pair=>pair.map(s=>s.slice(0,200))):undefined});}
     catch(e){status.textContent=e.message;view.innerHTML=button('retry',t.retry);action('retry',finish);return;}
     closeRecorder?.();
-    const result=['cards','sentence','dialogue'].includes(mode)?score+' / '+attempts:t.responses+' · '+attempts;
+    const result=sessionResult(mode,score,attempts);
     view.innerHTML='<p>'+t.complete+' · '+result+'</p><div class="row">'+
-      link(mode==='cards'?'sentence':mode==='sentence'?'dialogue':'cards',suggestedTopic(state),t.continue)+link(mode,topic,t.retry)+'</div>';
+      link(['words','cards'].includes(mode)?'sentence':mode==='sentence'?'dialogue':'cards',suggestedTopic(state),t.continue)+link(mode,topic,t.retry)+'</div>';
     status.textContent=t.saved;
   }
   const audioContainer=document.createElement('div');
   status.after(audioContainer);
   const players=new Map();
-  function play(card){
+  function play(card,options){
     for(const p of players.values())p.stop();
     if(!players.has(card.lesson))players.set(card.lesson,pronunciationPlayer(audioContainer,{id:card.lesson},language));
-    return players.get(card.lesson).play(card.index,card.text,status);
+    return players.get(card.lesson).play(card.index,card.text,status,options);
   }
   function bookmark(card){
     const control=action('bookmark',async b=>{
@@ -232,7 +240,56 @@ export async function practicePage({main,t,locale,explanation,courses,language,u
     action('play',()=>play(card));bookmark(card);
     if(mode==='sentence' && initial.assessment && user)closeRecorder=attachAssessment(view,card,t);
   }
-  if(['cards','sentence','dialogue'].includes(mode)){exercise();return;}
+  if(['cards','words','sentence','dialogue'].includes(mode)){exercise();return;}
+  if(mode==='podcast'){
+    const heard=new Set(state.listening?.[topic] || []);
+    let line=Math.max(0,scoped.findIndex((_,i)=>!heard.has(i))),version=0,complete=false;
+    view.innerHTML='<ol id="listening-transcript">'+scoped.map((card,i)=>
+      '<li><button type="button" class="ghost" data-line="'+i+'">'+target(card.text)+'</button><div>'+meaning(card.meaning)+'</div></li>').join('')+
+      '</ol><div class="row">'+button('play',t.listen)+button('stop',t.stop)+
+      '<label>'+t.audio+' <select id="playback-rate">'+options([0.75,1,1.25],1,rate=>rate+'×')+'</select></label></div><output id="heard-count"></output>';
+    const rows=Array.from(view.querySelectorAll('li'));
+    const rate=view.querySelector('#playback-rate');
+    const count=view.querySelector('#heard-count');
+    count.textContent=heard.size+' / '+scoped.length;
+    function stop(){
+      version++;
+      for(const player of players.values())player.stop();
+      rows.forEach(row=>row.removeAttribute('aria-current'));
+    }
+    async function listen(i){
+      if(complete)return;
+      stop();
+      line=i;
+      const token=version;
+      rows[i].setAttribute('aria-current','step');
+      await play(scoped[i],{rate:Number(rate.value),unavailable:()=>{
+        if(token===version)rows[i].removeAttribute('aria-current');
+      },ended:async()=>{
+        if(token!==version || complete)return;
+        if(!heard.has(i) && heard.size+1<scoped.length){
+          try{await record({type:'heard',topic,line:i});}
+          catch(e){if(token===version){stop();status.textContent=e.message;}return;}
+        }
+        heard.add(i);
+        count.textContent=heard.size+' / '+scoped.length;
+        if(token!==version)return;
+        if(heard.size===scoped.length){
+          complete=true;stop();attempts=heard.size;
+          await finish();
+        }else{
+          const next=i+1<scoped.length?i+1:scoped.findIndex((_,n)=>!heard.has(n));
+          await listen(next);
+        }
+      }});
+    }
+    rows.forEach((row,i)=>{row.querySelector('button').onclick=()=>listen(i).catch(e=>{status.textContent=e.message;});});
+    action('play',()=>listen(line));
+    action('stop',()=>{stop();status.textContent='';});
+    rate.onchange=()=>{if(rows[line].hasAttribute('aria-current'))rows[line].querySelector('button').click();};
+    window.addEventListener('pagehide',stop,{once:true});
+    return;
+  }
   if(!initial.tutor || !user){
     if(initial.tutor && !user){
       const access=document.createElement('p');

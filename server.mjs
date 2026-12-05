@@ -13,6 +13,7 @@ import {createTutor} from './tutor.mjs';
 import {createBilling} from './billing.mjs';
 import {createAssessment} from './speech-assessment.mjs';
 import {placementQuestions,assessPlacement} from './placement.mjs';
+import {wordCards} from './words.mjs';
 
 const production = process.env.NODE_ENV === 'production';
 if (production && !process.env.APP_ORIGIN?.startsWith('https://')) throw Error('HTTPS APP_ORIGIN required');
@@ -35,7 +36,7 @@ const pronunciation = createPronunciation(db);
 const tutor=createTutor(db);
 const billing=createBilling(db);
 const assessment=createAssessment(db);
-const allCards=new Map(languages.map(({id})=>[id,new Set(practiceCards(courses.filter(c=>c.language===id)).map(c=>c.id))]));
+const allCards=new Map(languages.map(({id})=>[id,new Set([...practiceCards(courses.filter(c=>c.language===id)),...wordCards(id,'en')].map(c=>c.id))]));
 const readPractice=db.prepare('SELECT data FROM practice_progress WHERE user_id=? AND language=?');
 const writePractice=db.prepare('INSERT INTO practice_progress VALUES(?,?,?) ON CONFLICT(user_id,language) DO UPDATE SET data=excluded.data');
 function practiceState(user,language){
@@ -59,7 +60,7 @@ if (invoked && process.argv[2] === '--promote') {
   if (!change.changes) process.exitCode = 1;
 }
 const files = {'/app.mjs':['app.mjs','text/javascript'], '/locale.mjs':['locale.mjs','text/javascript'], '/learning-copy.mjs':['learning-copy.mjs','text/javascript'], '/style.css':['style.css','text/css']};
-for(const name of ['language-route','practice-copy','practice','practice-state','dialogues','speech-recorder']){
+for(const name of ['language-route','practice-copy','practice','practice-state','dialogues','speech-recorder','words']){
   files['/'+name+'.mjs']=[name+'.mjs','text/javascript'];
 }
 export async function handler(req,res) {

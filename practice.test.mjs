@@ -13,6 +13,26 @@ import {createTutor} from './tutor.mjs';
 import {createBilling} from './billing.mjs';
 import {createAssessment} from './speech-assessment.mjs';
 import {placementQuestions,assessPlacement} from './placement.mjs';
+import {wordCards} from './words.mjs';
+
+test('topic word prompts keep the target stable across every explanation language',()=>{
+  const all=new Set();
+  for(const {id} of languages){
+    const original=wordCards(id,'en');
+    assert.equal(original.length,30);
+    original.forEach(c=>all.add(c.id));
+    for(const locale of Object.keys(explanationLanguages)){
+      const cards=wordCards(id,locale);
+      assert.deepEqual(cards.map(c=>[c.id,c.text]),original.map(c=>[c.id,c.text]));
+      assert.deepEqual(cards.map(c=>c.meaning),wordCards(locale,'en').map(c=>c.text));
+      for(const topic of topics)assert.deepEqual(cards.filter(c=>c.topic===topic).map(c=>c.index),[0,1,2]);
+      assert.ok(cards.every(c=>c.text.trim() && c.meaning.trim()));
+    }
+  }
+  assert.equal(all.size,390);
+  assert.deepEqual(wordCards('zh','en').slice(0,3).map(c=>[c.text,c.meaning]),[['茶','tea'],['糖','sugar'],['账单','bill']]);
+  assert.equal(wordCards('ja','uz')[0].meaning,'чой');
+});
 
 test('all course and explanation pairs supply dialogue, vocabulary and topic materials',()=>{
   for(const {id} of languages) for(const locale of Object.keys(explanationLanguages)){
@@ -43,6 +63,19 @@ test('six-question placement exercises have valid grading and no public answer k
     assert.equal(assessPlacement(id,locale,questions.map(()=>0)).total,6);
   }
 });
+test('listening resumes across old and new profiles and clears only the completed topic',()=>{
+  const ids=new Set();
+  let state=freshState();
+  for(const [i,topic,line] of [[0,'cafe',2],[1,'hotel',0],[2,'cafe',2]]){
+    state=updatePractice(state,{id:'listen-00'+i,type:'heard',topic,line},ids);
+  }
+  assert.deepEqual(state.listening,{cafe:[2],hotel:[0]});
+  assert.throws(()=>updatePractice(state,{id:'listen-004',type:'heard',topic:'cafe',line:4},ids));
+  state=updatePractice(state,{id:'listen-005',type:'session',mode:'podcast',topic:'cafe',items:4,score:0,seconds:12},ids);
+  assert.deepEqual(state.listening,{hotel:[0]});
+  assert.equal(state.sessions.length,1);
+});
+
 test('review scheduling, notebook, streak and adaptive path remain isolated and replay-safe',()=>{
   const allowed=new Set(['a']),now=new Date(2026,4,5,12).getTime();
   const event={id:'evt-00001',type:'recall',card:'a',known:true};

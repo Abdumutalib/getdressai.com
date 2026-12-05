@@ -181,7 +181,7 @@ function pronunciationPlayer(section,lesson,language) {
   window.addEventListener('pagehide',stop);
   return {
     stop,
-    async play(index,text,status){
+    async play(index,text,status,{rate=.85,ended,unavailable}={}){
       stop();
       const controller=new AbortController();
       active=controller;
@@ -196,6 +196,9 @@ function pronunciationPlayer(section,lesson,language) {
           if(controller.signal.aborted) return;
           clip=URL.createObjectURL(blob);
           audio.src=clip;
+          audio.playbackRate=rate;
+          audio.onended=()=>{if(!controller.signal.aborted)ended?.();};
+          audio.onerror=()=>{if(!controller.signal.aborted){status.textContent=t.audioUnavailable;unavailable?.();}};
           audio.hidden=false;
           try{
             await audio.play();
@@ -211,12 +214,13 @@ function pronunciationPlayer(section,lesson,language) {
       if(controller.signal.aborted) return;
       const speech=window.speechSynthesis;
       const voice=speech?.getVoices().find(voice=>voice.lang.toLowerCase().split(/[-_]/)[0]===language.id && voice.localService);
-      if(!voice){status.textContent=t.audioUnavailable;return;}
+      if(!voice){status.textContent=t.audioUnavailable;unavailable?.();return;}
       const utterance=new SpeechSynthesisUtterance(text);
       utterance.voice=voice;
       utterance.lang=voice.lang;
-      utterance.rate=.85;
-      utterance.onerror=()=>{if(!controller.signal.aborted) status.textContent=t.deviceError;};
+      utterance.rate=rate;
+      utterance.onend=()=>{if(!controller.signal.aborted)ended?.();};
+      utterance.onerror=()=>{if(!controller.signal.aborted){status.textContent=t.deviceError;unavailable?.();}};
       status.textContent=t.deviceVoice;
       speech.speak(utterance);
     }

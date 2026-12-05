@@ -5,6 +5,8 @@ import socket
 import subprocess
 import tempfile
 import base64
+import io
+import wave
 from contextlib import contextmanager
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
@@ -136,6 +138,31 @@ def run(browser, base, local):
     flow.locator('[name=response]').fill(flow.locator("#sample").inner_text())
     flow.locator("#response button[type=submit]").click()
     expect(flow.locator("#exercise-status")).to_have_text("Correct")
+    flow.locator("#activity-mode").select_option("words")
+    flow.locator("#activity-topic").select_option("cafe")
+    flow.locator(".target-picker select").select_option("zh")
+    flow.locator(".translation-picker select").select_option("ru")
+    expect(flow.locator("html")).to_have_attribute("lang","en")
+    expect(flow.locator("#activity-mode")).to_have_value("words")
+    expect(flow.locator(".practice-prompt [lang=ru]")).to_have_text("чай")
+    flow.locator('[data-action=bookmark]').click()
+    expect(flow.locator('[data-action=bookmark]')).to_have_attribute("aria-pressed","true")
+    for answer in ["茶","糖","账单"]:
+        flow.locator('[name=response]').fill(answer)
+        flow.locator("#response button[type=submit]").click()
+        expect(flow.locator("#exercise-status")).to_have_text("Correct")
+        flow.locator('[data-action=next]').click()
+    expect(flow.locator("#exercise")).to_contain_text("3 / 3")
+    flow.reload()
+    expect(flow.locator("#activity-history")).to_contain_text("Word practice")
+    flow.locator("#activity-mode").select_option("podcast")
+    expect(flow.locator("#listening-transcript li")).to_have_count(4)
+    expect(flow.locator("#listening-transcript [lang=ru]")).to_have_count(4)
+    flow.locator(".target-picker select").select_option("ja")
+    expect(flow.locator("#activity-mode")).to_have_value("podcast")
+    expect(flow.locator("#activity-topic")).to_have_value("cafe")
+    expect(flow.locator("#listening-transcript [lang=ja]")).to_have_count(4)
+    expect(flow.locator("#heard-count")).to_have_text("0 / 4")
     for mode in ["dialogue","chat","roleplay","character","debate","call","photo"]:
         flow.locator("#activity-mode").select_option(mode)
         expect(flow.locator("#activity-mode")).to_have_value(mode)
@@ -158,9 +185,56 @@ def run(browser, base, local):
     flow.locator("#placement-view button").click()
     expect(flow.locator("#placement-view [role=status]")).to_contain_text("/6")
     flow.context.close()
-    print("PASS lesson, studio and account target switching, separate translation, cards, saved words, sentences and all conversation modes", flush=True)
+    print("PASS lesson, studio and account target switching, separate translation, vocabulary, listening transcript and all conversation modes", flush=True)
 
     if local:
+        # Exercise the media pipeline without spending any provider credits.
+        listener = new_page("en-US", 390)
+        listener.add_init_script("Object.defineProperty(window,'speechSynthesis',{value:{cancel(){},getVoices(){return []}}})")
+        listener.route("**/api/pronunciation", lambda route: route.fulfill(status=503))
+        listener.goto(base + "/practice?language=zh&mode=podcast&topic=cafe")
+        listener.locator('[data-action=play]').click()
+        expect(listener.locator("#exercise-status")).not_to_be_empty()
+        expect(listener.locator("#listening-transcript [aria-current]")).to_have_count(0)
+        expect(listener.locator("#heard-count")).to_have_text("0 / 4")
+        expect(listener.locator("#activity-history")).to_be_empty()
+        listener.unroute("**/api/pronunciation")
+        clip = io.BytesIO()
+        with wave.open(clip, "wb") as wav:
+            wav.setparams((1, 1, 8000, 0, "NONE", ""))
+            wav.writeframes(bytes([128]) * 8000)
+        played = []
+        def play_clip(route):
+            played.append(route.request.post_data_json["index"])
+            route.fulfill(content_type="audio/mpeg", body=clip.getvalue())
+        listener.route("**/api/pronunciation", play_clip)
+        listener.locator('[data-line="2"]').click()
+        listener.wait_for_function("""() => {
+            const audio=document.querySelector('audio');
+            if (!audio || audio.paused) return false;
+            audio.pause();
+            window.staleEnd=audio.onended;
+            return true;
+        }""")
+        listener.locator('[data-action=stop]').click()
+        listener.evaluate("window.staleEnd()")
+        expect(listener.locator("#heard-count")).to_have_text("0 / 4")
+        listener.locator("#playback-rate").select_option("1.25")
+        listener.locator('[data-line="0"]').click()
+        expect(listener.locator("#listening-transcript li").first).to_have_attribute("aria-current","step")
+        expect(listener.locator("#heard-count")).to_have_text("1 / 4")
+        listener.reload()
+        expect(listener.locator("#heard-count")).to_have_text("1 / 4")
+        expect(listener.locator("#activity-history")).to_be_empty()
+        listener.locator('[data-action=play]').click()
+        expect(listener.locator("#exercise")).to_contain_text("Practice complete", timeout=15000)
+        assert played[:2] == [2,0] and played[-3:] == [1,2,3], played
+        listener.reload()
+        expect(listener.locator("#heard-count")).to_have_text("0 / 4")
+        expect(listener.locator("#activity-history li")).to_have_count(1)
+        expect(listener.locator("#activity-history")).to_contain_text("Listen and read")
+        listener.context.close()
+        print("PASS Chrome audio: missing voice, stop, stale completion, rate, four consecutive audio events, single saved session",flush=True)
         # Account credentials are only created in the temporary local database.
         account = new_page("en-US", 1024)
         def authenticate(tab, signup=False):
@@ -185,12 +259,15 @@ def run(browser, base, local):
         account.goto(base + "/practice?language=zh&mode=cards&topic=cafe")
         account.locator("[data-action=bookmark]").click()
         expect(account.locator("[data-action=bookmark]")).to_have_attribute("aria-pressed","true")
+        account.locator("#activity-mode").select_option("words")
+        account.locator("[data-action=bookmark]").click()
+        expect(account.locator("[data-action=bookmark]")).to_have_attribute("aria-pressed","true")
         other = new_page("en-US", 390)
         authenticate(other)
         expect(other.locator(".target-picker select")).to_have_value("zh")
         expect(other.locator("main li").first).to_contain_text("Greetings and courtesy")
         other.goto(base + "/practice?language=zh&mode=cards&deck=notebook")
-        expect(other.locator("#exercise")).to_contain_text("1 / 1")
+        expect(other.locator("#exercise")).to_contain_text("1 / 2")
         expect(other.locator("[data-action=bookmark]")).to_have_attribute("aria-pressed","true")
         other.goto(base + "/courses")
         expect(other.locator("progress")).to_have_attribute("value","1")

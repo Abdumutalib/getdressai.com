@@ -26,6 +26,17 @@ test('Pronunciation sends only the catalog phrase and caches repeat and concurre
   assert.deepEqual(sent[0].body,{text:'Hello',model_id:'eleven_multilingual_v2',language_code:'en'});
   assert.equal(sent[0].headers['xi-api-key'],'test-key');
 });
+test('word pronunciation sends the indexed target word in the target language',async t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const play=createPronunciation(db,config,async (_url,opts)=>{
+    const body=JSON.parse(opts.body);
+    assert.deepEqual([body.language_code,body.text],['zh','账单']);
+    return mp3();
+  });
+  assert.equal((await play('zh-vocab-cafe',2)).status,200);
+  assert.equal((await play('zh-vocab-cafe',3)).status,400);
+});
 test('Unavailable setup and malformed provider audio do not return playable responses',async t=>{
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());

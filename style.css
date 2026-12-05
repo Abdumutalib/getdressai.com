@@ -15,3 +15,8 @@ textarea{display:block;width:100%;max-width:100%;margin-top:8px;padding:10px;bor
 details.panel summary{cursor:pointer;font-weight:650}main>details.panel{margin-block:16px}
 .activity-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-width:560px}
 .activity-week>div{display:grid;text-align:center;gap:4px;border:1px solid var(--line);border-radius:8px;padding:6px 1px;font-size:.82rem}
+#listening-transcript{padding-inline-start:2rem}
+#listening-transcript li{padding:.4rem .6rem;margin:.3rem 0;border-inline-start:3px solid transparent}
+#listening-transcript li[aria-current=step]{border-inline-start-color:currentColor;background:color-mix(in srgb,currentColor 9%,transparent)}
+#listening-transcript button{text-align:start;white-space:normal;overflow-wrap:anywhere}
+#heard-count{display:block;margin-block-start:.75rem}
