@@ -152,7 +152,7 @@ def run(browser, base, local):
         flow.locator("#response button[type=submit]").click()
         expect(flow.locator("#exercise-status")).to_have_text("Correct")
         flow.locator('[data-action=next]').click()
-    expect(flow.locator("#exercise")).to_contain_text("3 / 3")
+    expect(flow.locator("#exercise")).to_contain_text("Practice complete · 3 / 3")
     flow.reload()
     expect(flow.locator("#activity-history")).to_contain_text("Word practice")
     flow.locator("#activity-mode").select_option("podcast")
