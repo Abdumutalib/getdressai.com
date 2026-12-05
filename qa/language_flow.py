@@ -4,6 +4,7 @@ import os
 import socket
 import subprocess
 import tempfile
+import base64
 from contextlib import contextmanager
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
@@ -100,6 +101,65 @@ def run(browser, base, local):
     expect(mobile.locator("dt").first).to_have_text("你好")
     print("PASS shared English–Chinese course link in an Arabic-language browser", flush=True)
 
+    flow = new_page("en-US", 390)
+    flow.goto(base + "/courses?language=zh&lesson=zh-scenario-cafe-reading")
+    flow.locator(".target-picker select").select_option("ja")
+    expect(flow.locator("#quiz")).to_be_visible()
+    assert "ja-scenario-cafe-reading" in flow.url
+    flow.locator(".translation-picker select").select_option("ru")
+    expect(flow.locator("html")).to_have_attribute("lang","en")
+    expect(flow.locator("#quiz legend").first).to_contain_text("чай")
+    flow.goto(base + "/studio?language=de")
+    flow.locator(".target-picker select").select_option("fr")
+    expect(flow.locator("#record")).to_be_visible()
+    assert "/studio?" in flow.url
+    flow.goto(base + "/dashboard?language=de")
+    expect(flow.locator(".target-picker select")).to_have_value("de")
+    flow.goto(base + "/practice?language=zh&ui=en&from=en&topic=cafe&mode=cards")
+    expect(flow.locator(".practice-prompt [lang=zh]")).to_be_visible()
+    flow.locator('[data-action=bookmark]').click()
+    expect(flow.locator('[data-action=bookmark]')).to_have_attribute("aria-pressed","true")
+    for i in range(4):
+        flow.locator('[data-action=reveal]').click()
+        expect(flow.locator("#meaning")).to_be_visible()
+        flow.locator('[data-action=known]').click()
+    expect(flow.locator("#exercise")).to_contain_text("Practice complete")
+    flow.goto(base + "/practice?language=zh&ui=en&from=en&mode=cards&deck=notebook")
+    expect(flow.locator("#exercise")).to_contain_text("1 / 1")
+    flow.locator("#activity-mode").select_option("sentence")
+    flow.locator("#activity-topic").select_option("work")
+    flow.locator(".target-picker select").select_option("ja")
+    expect(flow.locator("#activity-mode")).to_have_value("sentence")
+    expect(flow.locator("#activity-topic")).to_have_value("work")
+    expect(flow.locator('[name=response]')).to_have_attribute("lang","ja")
+    flow.locator('[data-action=hint]').click()
+    flow.locator('[name=response]').fill(flow.locator("#sample").inner_text())
+    flow.locator("#response button[type=submit]").click()
+    expect(flow.locator("#exercise-status")).to_have_text("Correct")
+    for mode in ["dialogue","chat","roleplay","character","debate","call","photo"]:
+        flow.locator("#activity-mode").select_option(mode)
+        expect(flow.locator("#activity-mode")).to_have_value(mode)
+        if mode=="dialogue":
+            expect(flow.locator("#response")).to_be_visible()
+            continue
+        expect(flow.locator("#script-turn")).to_be_visible()
+        if mode=="photo":
+            pixel=base64.b64decode(flow.evaluate("document.createElement('canvas').toDataURL('image/png').split(',')[1]"))
+            flow.locator("#practice-photo").set_input_files({"name":"practice.png","mimeType":"image/png","buffer":pixel})
+            expect(flow.locator("#preview-photo")).to_be_visible()
+        flow.locator("#script-turn textarea").fill("私の意見です。")
+        flow.locator("#script-turn button[type=submit]").click()
+        expect(flow.locator("#script-history li")).to_have_count(1)
+    assert flow.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    flow.locator("#placement").click()
+    expect(flow.locator("#placement-view fieldset")).to_have_count(6)
+    for group in flow.locator("#placement-view fieldset").all():
+        group.locator("input").first.check()
+    flow.locator("#placement-view button").click()
+    expect(flow.locator("#placement-view [role=status]")).to_contain_text("/6")
+    flow.context.close()
+    print("PASS lesson, studio and account target switching, separate translation, cards, saved words, sentences and all conversation modes", flush=True)
+
     if local:
         # Account credentials are only created in the temporary local database.
         account = new_page("en-US", 1024)
@@ -114,16 +174,24 @@ def run(browser, base, local):
             expect(tab.locator("#logout")).to_be_visible()
         authenticate(account, signup=True)
         account.locator(".target-picker select").select_option("zh")
+        expect(account.locator("h1")).to_have_text("My learning")
+        account.get_by_role("link", name="Continue learning · Chinese").click()
         expect(account.locator("h1")).to_have_text("Chinese")
         account.get_by_role("link", name="Continue learning", exact=True).click()
         for index, choice in enumerate([1, 0, 2, 1]):
             account.locator(f'#quiz input[name="q{index}"][value="{choice}"]').check()
         account.locator("#quiz button[type=submit]").click()
         expect(account.locator("#quiz [role=status]")).to_contain_text("4 / 4")
+        account.goto(base + "/practice?language=zh&mode=cards&topic=cafe")
+        account.locator("[data-action=bookmark]").click()
+        expect(account.locator("[data-action=bookmark]")).to_have_attribute("aria-pressed","true")
         other = new_page("en-US", 390)
         authenticate(other)
         expect(other.locator(".target-picker select")).to_have_value("zh")
         expect(other.locator("main li").first).to_contain_text("Greetings and courtesy")
+        other.goto(base + "/practice?language=zh&mode=cards&deck=notebook")
+        expect(other.locator("#exercise")).to_contain_text("1 / 1")
+        expect(other.locator("[data-action=bookmark]")).to_have_attribute("aria-pressed","true")
         other.goto(base + "/courses")
         expect(other.locator("progress")).to_have_attribute("value","1")
         other.locator(".target-picker select").select_option("ja")

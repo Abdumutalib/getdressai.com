@@ -34,6 +34,19 @@ async function post(path,data,cookie='',origin=base){
   return fetch(base+'/api/'+path,{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify(data)});
 }
 function session(res){return res.headers.get('set-cookie').split(';')[0];}
+test('course-specific practice persists per account across logins and language switches',async()=>{
+  const creds={email:'trainer@example.test',password:'a-trainer-test-password'};
+  const cookie=session(await post('register',creds));
+  const event={type:'bookmark',id:'bookmark-test',card:'zh-scenario-cafe-phrases:0',saved:true};
+  assert.equal((await post('practice',{language:'zh',event})).status,401);
+  assert.equal((await post('practice',{language:'ja',event},cookie)).status,400);
+  assert.equal((await post('practice',{language:'zh',event},cookie)).status,200);
+  const second=session(await post('login',creds));
+  const get=async lang=>(await (await fetch(base+'/api/practice?language='+lang,{headers:{cookie:second}})).json()).state;
+  assert.equal((await get('zh')).cards[event.card].saved,true);
+  assert.deepEqual((await get('ja')).cards,{});
+  assert.equal((await (await fetch(base+'/api/practice?language=zh')).json()).state.cards[event.card],undefined);
+});
 test('Curriculum has 28 distinct letters and rejects invalid submissions',()=>{
   assert.equal(new Set(alphabet.map(a=>a.letter)).size,28);
   assert.equal(grade(lessons[0],[-1,2,0]),null);
